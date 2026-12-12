@@ -1,0 +1,260 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>streamline_eval — evaluation as a decision instrument</title>
+<style>
+  :root {
+    --bg:#0e1116; --panel:#161b22; --panel2:#1c232c; --line:#2a323c;
+    --fg:#e6edf3; --mut:#8b949e; --acc:#58a6ff;
+    --ok:#3fb950; --bad:#f85149; --warn:#d29922;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg);
+    font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; }
+  .wrap { max-width:1060px; margin:0 auto; padding:28px 22px 80px; }
+  h1 { font-size:21px; margin:0 0 2px; letter-spacing:-.2px; }
+  h2 { font-size:15px; text-transform:uppercase; letter-spacing:1px;
+    color:var(--mut); margin:34px 0 12px; font-weight:600; }
+  .sub { color:var(--mut); margin:0 0 18px; }
+  .mono { font-family:var(--mono); }
+  .panel { background:var(--panel); border:1px solid var(--line);
+    border-radius:10px; padding:18px 20px; }
+  .row { display:flex; gap:16px; flex-wrap:wrap; }
+  .row > * { flex:1; min-width:0; }
+  .pill { display:inline-block; padding:1px 8px; border-radius:20px; font-size:12px;
+    font-family:var(--mono); border:1px solid var(--line); color:var(--mut); }
+  .mode-live { color:var(--ok); border-color:var(--ok); }
+  .mode-sim  { color:var(--warn); border-color:var(--warn); }
+
+  /* gate banner */
+  .gate { display:flex; align-items:center; gap:20px; padding:22px 24px;
+    border-radius:12px; border:1px solid; margin:8px 0 6px; }
+  .gate.ship  { background:rgba(63,185,80,.08);  border-color:var(--ok); }
+  .gate.block { background:rgba(248,81,73,.08);   border-color:var(--bad); }
+  .gate .verdict { font-size:34px; font-weight:800; letter-spacing:1px; font-family:var(--mono); }
+  .gate.ship .verdict { color:var(--ok); }
+  .gate.block .verdict { color:var(--bad); }
+  .gate .expl { color:var(--mut); font-size:14px; }
+  .gate .expl b { color:var(--fg); }
+
+  table { width:100%; border-collapse:collapse; font-size:14px; }
+  th, td { text-align:left; padding:9px 10px; border-bottom:1px solid var(--line); }
+  th { color:var(--mut); font-weight:600; font-size:12px; text-transform:uppercase; letter-spacing:.5px; }
+  td.num, th.num { text-align:right; font-family:var(--mono); }
+  .delta-good { color:var(--ok); } .delta-bad { color:var(--bad); } .delta-flat { color:var(--mut); }
+  .chk-pass { color:var(--ok); } .chk-fail { color:var(--bad); }
+  .muted { color:var(--mut); }
+
+  .card { background:var(--panel2); border:1px solid var(--line); border-radius:9px;
+    padding:14px 16px; margin-bottom:12px; }
+  .card h3 { margin:0 0 4px; font-size:14px; }
+  .kv { font-family:var(--mono); font-size:12.5px; color:var(--mut); }
+  .case-grid { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
+  .tag { font-family:var(--mono); font-size:11px; padding:1px 7px; border-radius:5px; }
+  .tag.alert { background:rgba(248,81,73,.15); color:var(--bad); }
+  .tag.quiet { background:rgba(63,185,80,.12); color:var(--ok); }
+  .logs { font-family:var(--mono); font-size:11.5px; color:#b9c2cc; white-space:pre-wrap;
+    background:#0b0e13; border:1px solid var(--line); border-radius:6px; padding:9px 11px; margin-top:8px; max-height:150px; overflow:auto; }
+  .levers { display:grid; grid-template-columns:repeat(4,1fr); gap:12px; }
+  .lever { background:var(--panel2); border:1px solid var(--line); border-radius:9px; padding:12px 13px; }
+  .lever .n { font-family:var(--mono); color:var(--acc); font-size:12px; }
+  .lever h4 { margin:3px 0 5px; font-size:13px; }
+  .lever p { margin:0; color:var(--mut); font-size:12.5px; }
+  details { border-top:1px solid var(--line); }
+  details summary { cursor:pointer; padding:9px 2px; color:var(--mut); font-size:13px; list-style:none; }
+  details summary::-webkit-details-marker { display:none; }
+  details summary:before { content:"▸ "; color:var(--acc); }
+  details[open] summary:before { content:"▾ "; }
+  code { font-family:var(--mono); background:#0b0e13; padding:1px 5px; border-radius:4px; font-size:12.5px; }
+  .foot { color:var(--mut); font-size:12.5px; margin-top:40px; border-top:1px solid var(--line); padding-top:14px; }
+  .err { color:var(--bad); font-family:var(--mono); }
+</style>
+</head>
+<body>
+<div class="wrap" id="app">
+  <p class="err">results.js not loaded. Run <code>python -m harness.run</code> first.</p>
+</div>
+
+<script src="results.js"></script>
+<script>
+const R = window.RESULTS;
+const app = document.getElementById("app");
+const el = (h) => { const d=document.createElement("div"); d.innerHTML=h; return d.firstElementChild; };
+const esc = (s)=>String(s).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+
+// metric display config: key, label, better-direction (lower|higher), format
+const METRICS = [
+  ["recall","Recall","higher","pct","Fraction of real incidents caught. Dropping = missed attacks."],
+  ["precision","Precision","higher","pct","Of windows alerted, fraction that were real."],
+  ["false_positive_rate","False-positive rate","lower","pct","Alerts fired on benign windows. Rising = analyst alert fatigue."],
+  ["mttd_windows","MTTD (windows)","lower","num","Mean windows into an incident before the first alert."],
+  ["judge_mean_score","Judge explanation score","higher","num","Mean LLM-judge score for reason quality (0–1)."],
+];
+
+function fmt(v, kind){ if(v==null) return "—"; return kind==="pct" ? (v*100).toFixed(0)+"%" : (+v).toFixed(2); }
+function deltaCell(a,b,dir,kind){
+  if(a==null||b==null) return `<td class="num muted">—</td>`;
+  const d=b-a; const eps=1e-9;
+  let cls="delta-flat", arrow="→";
+  if(Math.abs(d)>eps){ const better=(dir==="higher")?d>0:d<0; cls=better?"delta-good":"delta-bad"; arrow=d>0?"▲":"▼"; }
+  const shown = kind==="pct" ? (d*100).toFixed(0)+"pp" : d.toFixed(2);
+  return `<td class="num ${cls}">${arrow} ${d>0?"+":""}${shown}</td>`;
+}
+
+function render(){
+  if(!R){ return; }
+  app.innerHTML="";
+  const A=R.variants.A, B=R.variants.B, g=R.gate;
+  const modeCls = R.mode==="live"?"mode-live":"mode-sim";
+  const modeTxt = R.mode==="live"
+    ? `LIVE · agent=${R.models.agent} · judge=${R.models.judge}`
+    : "OFFLINE SIM · deterministic stand-ins (no API key)";
+
+  // header
+  app.append(el(`<div>
+    <h1>streamline_eval <span class="pill ${modeCls}">${esc(modeTxt)}</span></h1>
+    <p class="sub">A detection agent runs on a replayed security-event stream. The eval below — not a human eyeballing outputs — decides whether candidate <b>B</b> may replace shipped baseline <b>A</b>. <i>Evaluation as a decision instrument.</i></p>
+  </div>`));
+
+  // gate banner
+  const ship = g.decision==="SHIP";
+  const failed = g.findings.filter(f=>!f.pass).map(f=>f.metric);
+  const expl = ship
+    ? `All guarded metrics within tolerance. <b>B</b> may replace <b>A</b>.`
+    : `Blocked on <b>${failed.join(", ")}</b>. <b>B</b> does not ship.`;
+  app.append(el(`<div class="gate ${ship?'ship':'block'}">
+    <div class="verdict">${g.decision}</div>
+    <div class="expl">Release gate on candidate <b>${esc(B.label)}</b><br>${expl}</div>
+  </div>`));
+
+  // A/B comparison
+  app.append(el(`<h2>A vs B — guarded metrics</h2>`));
+  let rows = METRICS.map(([k,label,dir,kind,help])=>{
+    const gated = g.findings.find(f=>f.metric===k);
+    let chk="";
+    if(gated){ chk = gated.pass?`<span class="chk-pass">✓ pass</span>`:`<span class="chk-fail">✗ regression</span>`; }
+    else if(k==="judge_mean_score" && !g.judge_trusted){ chk=`<span class="muted">not gated*</span>`; }
+    else if(k==="precision"){ chk=`<span class="muted">reported</span>`; }
+    return `<tr>
+      <td>${label}<div class="kv">${esc(help)}</div></td>
+      <td class="num">${fmt(A.metrics[k],kind)}</td>
+      <td class="num">${fmt(B.metrics[k],kind)}</td>
+      ${deltaCell(A.metrics[k],B.metrics[k],dir,kind)}
+      <td>${chk}</td>
+    </tr>`;
+  }).join("");
+  app.append(el(`<div class="panel"><table>
+    <tr><th>Metric</th><th class="num">A (baseline)</th><th class="num">B (candidate)</th><th class="num">Δ</th><th>gate</th></tr>
+    ${rows}
+  </table></div>`));
+
+  // judge trust panel — pooled across BOTH variants' hand-labeled pairs, since
+  // judge reliability is a property of the judge, not of one variant.
+  const pooled = [];
+  ["A","B"].forEach(v=>R.variants[v].rows.forEach(r=>{ if(r.judge_human_agree!=null) pooled.push({...r, variant:v}); }));
+  const pooledAgree = pooled.length ? pooled.filter(r=>r.judge_human_agree).length/pooled.length : null;
+  const trusted=g.judge_trusted;
+  app.append(el(`<h2>Can we trust the judge?</h2>`));
+  app.append(el(`<div class="panel">
+    <div class="row">
+      <div>
+        <div class="kv">JUDGE ↔ HUMAN AGREEMENT (pooled)</div>
+        <div style="font-size:30px;font-family:var(--mono);color:${pooledAgree>=g.judge_trust_floor?'var(--ok)':'var(--bad)'}">${pooledAgree==null?'—':(pooledAgree*100).toFixed(0)+'%'}</div>
+        <div class="kv">floor to gate on judge = ${(g.judge_trust_floor*100).toFixed(0)}% · n=${pooled.length} hand-labeled (variant×window) pairs</div>
+      </div>
+      <div style="flex:2">
+        <p style="margin:0;color:var(--mut)">The judge grades explanation quality with an LLM. We only let the judge's score
+        <b style="color:var(--fg)">block or pass a release</b> while its verdicts still track our human reviewers.
+        The gate checks this on the candidate being shipped (<b style="color:var(--fg)">B</b>: ${g.judge_human_agreement==null?'—':(g.judge_human_agreement*100).toFixed(0)+'%'}):
+        ${trusted
+          ? `it clears the floor, so <code>judge_mean_score</code> <b style="color:var(--fg)">is</b> a gate input this run.`
+          : `it is <b style="color:var(--bad)">below the floor</b>, so <code>judge_mean_score</code> is reported but <b style="color:var(--fg)">excluded</b> from the gate this run (marked <i>not gated*</i> above). An unaudited judge is not a measurement instrument.`}</p>
+      </div>
+    </div>
+  </div>`));
+
+  // judge vs human disagreement cases — union across both variants
+  const dis = pooled;
+  if(dis.length){
+    app.append(el(`<h2>Judge ↔ human: the hand-labeled cases</h2>`));
+    const grid = el(`<div class="case-grid"></div>`);
+    dis.forEach(r=>{
+      const agree=r.judge_human_agree;
+      const border = agree?"var(--line)":"var(--bad)";
+      grid.append(el(`<div class="card" style="border-color:${border}">
+        <h3><span class="tag quiet">var ${esc(r.variant)}</span> ${esc(r.window_id)} <span class="tag ${r.decision.alert?'alert':'quiet'}">${r.decision.alert?'ALERTED':'stayed quiet'}</span>
+          <span class="tag ${agree?'quiet':'alert'}">${agree?'judge≈human':'JUDGE ≠ HUMAN'}</span></h3>
+        <div class="kv">ground truth: ${r.should_alert?'should alert':'should stay quiet'} · judge score ${r.verdict.score}</div>
+        <p style="margin:8px 0 4px;font-size:13px"><b>Agent reason:</b> ${esc(r.decision.reason)}</p>
+        <p style="margin:4px 0;font-size:13px;color:var(--mut)"><b>Judge:</b> ${esc(r.verdict.critique)}</p>
+        <p style="margin:4px 0;font-size:13px;color:var(--mut)"><b>Human reviewer:</b> ${esc(r.human_label_notes)}</p>
+      </div>`));
+    });
+    app.append(grid);
+  }
+
+  // false positives introduced by B
+  const fps = B.rows.filter(r=>r.decision.alert && !r.should_alert);
+  app.append(el(`<h2>False positives introduced by B ${fps.length?`(${fps.length})`:''}</h2>`));
+  if(!fps.length){
+    app.append(el(`<div class="panel muted">None — B fired no alerts on benign windows.</div>`));
+  } else {
+    const grid = el(`<div class="case-grid"></div>`);
+    fps.forEach(r=>{
+      const aRow = A.rows.find(x=>x.window_id===r.window_id);
+      grid.append(el(`<div class="card">
+        <h3>${esc(r.window_id)} <span class="tag quiet">${esc(r.scenario)}</span></h3>
+        <div class="kv">${esc(r.rationale)}</div>
+        <p style="margin:8px 0 2px;font-size:13px"><b>B:</b> <span class="tag alert">ALERT (${esc(r.decision.severity)})</span> — ${esc(r.decision.reason)}</p>
+        <p style="margin:2px 0;font-size:13px"><b>A:</b> ${aRow && aRow.decision.alert?`<span class="tag alert">alert</span>`:`<span class="tag quiet">correctly quiet</span>`} — ${esc(aRow?aRow.decision.reason:'')}</p>
+        <div class="logs">${esc(r.window_text)}</div>
+      </div>`));
+    });
+    app.append(grid);
+  }
+
+  // the four levers
+  app.append(el(`<h2>The four eval levers, wired up</h2>`));
+  app.append(el(`<div class="levers">
+    <div class="lever"><div class="n">SET</div><h4>${R.variants.A.rows.length} windows</h4>
+      <p>Replayed stream with anomalies injected at known positions — the injection site is the ground-truth label. <code>harness/data.py</code></p></div>
+    <div class="lever"><div class="n">TEMPLATE</div><h4>frozen prompts</h4>
+      <p>Versioned agent prompts (A/B) + a fixed judge rubric held constant across runs. <code>harness/levers.py</code></p></div>
+    <div class="lever"><div class="n">METRIC</div><h4>decision numbers</h4>
+      <p>Recall, FPR, MTTD proxy against ground truth — the quantities the gate acts on. <code>harness/metrics.py</code></p></div>
+    <div class="lever"><div class="n">EVALUATOR</div><h4>LLM judge + human</h4>
+      <p>LLM-as-judge for reason quality, audited against human labels. <code>harness/evaluators.py</code></p></div>
+  </div>`));
+
+  // full window table
+  app.append(el(`<h2>All windows</h2>`));
+  const det = el(`<div class="panel"></div>`);
+  ["A","B"].forEach(v=>{
+    const vv=R.variants[v];
+    const body = vv.rows.map(r=>`<tr>
+      <td class="mono">${esc(r.window_id)}</td>
+      <td>${esc(r.scenario)}</td>
+      <td>${r.should_alert?'alert':'quiet'}</td>
+      <td>${r.decision.alert?`<span class="tag alert">alert</span>`:`<span class="tag quiet">quiet</span>`}</td>
+      <td>${(r.decision.alert===r.should_alert)?'<span class="chk-pass">✓</span>':'<span class="chk-fail">✗</span>'}</td>
+      <td class="num">${r.verdict.score}</td>
+    </tr>`).join("");
+    const d=el(`<details ${v==="B"?"open":""}><summary>variant ${esc(vv.label)}</summary>
+      <table><tr><th>window</th><th>scenario</th><th>truth</th><th>decision</th><th>correct</th><th class="num">judge</th></tr>${body}</table>
+    </details>`);
+    det.append(d);
+  });
+  app.append(det);
+
+  app.append(el(`<div class="foot">
+    Gate thresholds are pre-registered in <code>harness/gate.py</code> and applied before the run — the gate can say no without a human relitigating it.
+    ${R.mode==="sim"?"<br><b>Offline sim data</b>: run with <code>ANTHROPIC_API_KEY</code> set and re-run <code>python -m harness.run</code> for live Claude agent + judge.":""}
+  </div>`));
+}
+render();
+</script>
+</body>
+</html>
